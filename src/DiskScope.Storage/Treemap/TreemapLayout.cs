@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace DiskScope.Storage.Treemap;
 
@@ -21,8 +22,12 @@ public static class TreemapLayout
     /// Only children with a total size greater than 0 are laid out. Items with an area below
     /// <paramref name="minArea"/> are dropped and not descended. Stops once <paramref name="maxItems"/> items exist.
     /// Drawing in output order paints children over parents; the last item containing a point is the deepest.
+    /// Reads the index only, so it may run on a background thread; <paramref name="cancellationToken"/> is checked
+    /// once per expanded directory.
     /// </summary>
-    public static TreemapItem[] Build(NodeIndex index, int rootId, SizeKind sizeKind, LayoutRect bounds, double minArea = 9, int maxItems = 100_000)
+    public static TreemapItem[] Build(
+        NodeIndex index, int rootId, SizeKind sizeKind, LayoutRect bounds, double minArea = 9, int maxItems = 100_000,
+        CancellationToken cancellationToken = default)
     {
         if (maxItems <= 0 || bounds.Area < minArea)
         {
@@ -40,6 +45,7 @@ public static class TreemapLayout
                 continue;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             LayoutRect inner = parent.Rect.Inset(DirectoryPadding);
             if (inner.Width < 1 || inner.Height < 1)
             {

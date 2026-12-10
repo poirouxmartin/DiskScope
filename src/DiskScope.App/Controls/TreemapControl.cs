@@ -1,8 +1,11 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using DiskScope.App.Formatting;
 using DiskScope.Storage;
 using DiskScope.Storage.Treemap;
@@ -68,7 +71,19 @@ public sealed class TreemapControl : FrameworkElement
         DependencyProperty.Register(nameof(SelectedId), typeof(int), typeof(TreemapControl),
             new FrameworkPropertyMetadata(-1, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnSelectionChanged));
 
+    // Resize steps arrive at frame rate; one layout costs up to ~140 ms on a large index (docs/benchmarks/RESULTS.md).
+    private static readonly TimeSpan ResizeDebounce = TimeSpan.FromMilliseconds(150);
+
+    private readonly DispatcherTimer _resizeTimer;
+
+    // The current layout, the index its node ids belong to and the size it was computed for. Until a newer
+    // layout lands, the old one is drawn stretched to the control and stays tied to its own index.
     private TreemapItem[] _items = [];
+    private NodeIndex? _itemsIndex;
+    private Size _itemsSize;
+
+    private CancellationTokenSource? _layoutCts;
+    private bool _layoutQueued;
     private int _tooltipId = -1;
 
     public TreemapControl()
@@ -76,7 +91,15 @@ public sealed class TreemapControl : FrameworkElement
         Focusable = false;
         SnapsToDevicePixels = true;
         ToolTipService.SetInitialShowDelay(this, 300);
+
+        _resizeTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = ResizeDebounce };
+        _resizeTimer.Tick += (_, _) => StartLayout();
     }
+
+    /// <summary>Completes when the latest layout has been published or superseded (tests await it).</summary>
+    internal Task PendingLayout { get; private set; } = Task.CompletedTask;
+
+    internal TreemapItem[] Items => _items;
 
     public NodeIndex? Index
     {
@@ -105,7 +128,16 @@ public sealed class TreemapControl : FrameworkElement
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
     {
         base.OnRenderSizeChanged(sizeInfo);
-        Relayout();
+        if (_itemsIndex is null)
+        {
+            // Nothing to stretch yet (first appearance): lay out at once.
+            ScheduleLayout();
+            return;
+        }
+
+        // Debounced: the previous layout is drawn stretched until the size settles.
+        _resizeTimer.Stop();
+        _resizeTimer.Start();
         InvalidateVisual();
     }
 
@@ -114,7 +146,13 @@ public sealed class TreemapControl : FrameworkElement
         // Single DrawingContext for the whole treemap (see class remarks).
         drawingContext.DrawRectangle(CanvasBrush, null, new Rect(0, 0, ActualWidth, ActualHeight));
 
-        NodeIndex? index = Index;
+        NodeIndex? index = _itemsIndex;
+        bool stretched = index is not null && (_itemsSize.Width != ActualWidth || _itemsSize.Height != ActualHeight);
+        if (stretched)
+        {
+            drawingContext.PushTransform(new ScaleTransform(ActualWidth / _itemsSize.Width, ActualHeight / _itemsSize.Height));
+        }
+
         if (index is not null)
         {
             foreach (TreemapItem item in _items)
@@ -140,6 +178,11 @@ public sealed class TreemapControl : FrameworkElement
                 }
             }
         }
+
+        if (stretched)
+        {
+            drawingContext.Pop();
+        }
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -153,7 +196,7 @@ public sealed class TreemapControl : FrameworkElement
         }
 
         Point p = e.GetPosition(this);
-        int hit = TreemapLayout.HitTest(_items, p.X, p.Y);
+        int hit = HitTestCurrent(p);
         if (hit < 0)
         {
             return;
@@ -192,7 +235,7 @@ public sealed class TreemapControl : FrameworkElement
 
         // MouseMove fires on every pixel; rebuild the tooltip text only when the hovered node changes.
         Point p = e.GetPosition(this);
-        int hit = TreemapLayout.HitTest(_items, p.X, p.Y);
+        int hit = HitTestCurrent(p);
         if (hit == _tooltipId)
         {
             return;
@@ -212,19 +255,81 @@ public sealed class TreemapControl : FrameworkElement
         ToolTip = $"{index.GetFullPath(hit)}\n{ByteFormatter.FormatNodeSize(index.GetTotalSize(hit, SizeKind), status)}{incomplete}";
     }
 
-    private void Relayout()
+    // Index, RootId and SizeKind often change together (LoadIndex sets both): one queued layout serves them all.
+    private void ScheduleLayout()
     {
+        if (_layoutQueued)
+        {
+            return;
+        }
+
+        _layoutQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(StartLayout));
+    }
+
+    private void StartLayout()
+    {
+        _layoutQueued = false;
+        _resizeTimer.Stop();
+        _layoutCts?.Cancel();
+        _layoutCts = null;
+
         NodeIndex? index = Index;
         double width = ActualWidth;
         double height = ActualHeight;
         if (index is null || width <= 0 || height <= 0)
         {
-            _items = [];
+            PublishLayout([], null, default);
+            PendingLayout = Task.CompletedTask;
             return;
         }
 
-        int root = EffectiveRoot(index, RootId);
-        _items = TreemapLayout.Build(index, root, SizeKind, new LayoutRect(0, 0, width, height));
+        var cts = new CancellationTokenSource();
+        _layoutCts = cts;
+        PendingLayout = BuildInBackgroundAsync(index, EffectiveRoot(index, RootId), SizeKind, new Size(width, height), cts);
+    }
+
+    // TreemapLayout.Build only reads the immutable index, so it runs on the thread pool; the await resumes on the dispatcher.
+    private async Task BuildInBackgroundAsync(NodeIndex index, int root, SizeKind kind, Size size, CancellationTokenSource cts)
+    {
+        TreemapItem[] items;
+        try
+        {
+            CancellationToken token = cts.Token;
+            items = await Task.Run(
+                () => TreemapLayout.Build(index, root, kind, new LayoutRect(0, 0, size.Width, size.Height), cancellationToken: token),
+                token);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // Superseded by a newer layout.
+        }
+
+        if (ReferenceEquals(cts, _layoutCts))
+        {
+            _layoutCts = null;
+            PublishLayout(items, index, size);
+        }
+    }
+
+    private void PublishLayout(TreemapItem[] items, NodeIndex? index, Size size)
+    {
+        _items = items;
+        _itemsIndex = index;
+        _itemsSize = size;
+        _tooltipId = -1;
+        InvalidateVisual();
+    }
+
+    // Maps the point into the layout's own coordinates. A layout of another index answers nothing: its ids are stale.
+    internal int HitTestCurrent(Point p)
+    {
+        if (_itemsIndex is null || !ReferenceEquals(_itemsIndex, Index) || ActualWidth <= 0 || ActualHeight <= 0)
+        {
+            return -1;
+        }
+
+        return TreemapLayout.HitTest(_items, p.X * _itemsSize.Width / ActualWidth, p.Y * _itemsSize.Height / ActualHeight);
     }
 
     // An out-of-range or non-directory RootId falls back to the scan root, so Build never receives a bad id.
@@ -247,9 +352,7 @@ public sealed class TreemapControl : FrameworkElement
 
     private static void OnLayoutInputChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
-        var control = (TreemapControl)d;
-        control.Relayout();
-        control.InvalidateVisual();
+        ((TreemapControl)d).ScheduleLayout();
     }
 
     private static void OnSelectionChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

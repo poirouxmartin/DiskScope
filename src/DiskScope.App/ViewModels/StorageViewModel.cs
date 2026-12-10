@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
 using DiskScope.App.Formatting;
 using DiskScope.App.Localization;
 using DiskScope.App.Services;
@@ -34,6 +35,8 @@ public sealed class StorageViewModel : ObservableObject
     private ObservableCollection<NodeViewModel> _rootNodes = new();
     private ObservableCollection<FileRowViewModel> _largestFiles = new();
     private ObservableCollection<ExtensionRowViewModel> _extensions = new();
+    private SizeKind _listsKind = SizeKind.Logical;
+    private int _listsVersion;
     private int _treemapRootId;
     private int _selectedNodeId = -1;
     private NodeViewModel? _revealedNode;
@@ -215,6 +218,9 @@ public sealed class StorageViewModel : ObservableObject
     /// <summary>Set by <see cref="ExportCsvCommand"/> so tests can await the export.</summary>
     public Task? PendingExport { get; private set; }
 
+    /// <summary>Completes when the lists of the latest rebuild are published (tests and the benchmark await it).</summary>
+    public Task PendingRebuild { get; private set; } = Task.CompletedTask;
+
     public ICommand CopyPathCommand { get; }
 
     public ICommand OpenInExplorerCommand { get; }
@@ -296,6 +302,7 @@ public sealed class StorageViewModel : ObservableObject
             return;
         }
 
+        // The tree is cheap (only the expanded path is materialized) and stays synchronous.
         TreeState previous = CaptureTreeState();
         var root = new NodeViewModel(index, NodeIndex.RootId, _sizeKind, parentTotal: 0);
         root.IsExpanded = true;
@@ -303,14 +310,64 @@ public sealed class StorageViewModel : ObservableObject
         RootNodes = new ObservableCollection<NodeViewModel> { root };
 
         SizeKind kind = _sizeKind;
-        LargestFiles = new ObservableCollection<FileRowViewModel>(
+        if (kind != _listsKind)
+        {
+            // Rows of the other size kind must not stay on screen while the new ones are computed.
+            LargestFiles = new ObservableCollection<FileRowViewModel>();
+            Extensions = new ObservableCollection<ExtensionRowViewModel>();
+            _listsKind = kind;
+        }
+
+        int version = ++_listsVersion;
+        if (SynchronizationContext.Current is DispatcherSynchronizationContext)
+        {
+            PendingRebuild = RefreshListsInBackgroundAsync(index, kind, version);
+        }
+        else
+        {
+            ApplyLists(ComputeLists(index, kind), version);
+            PendingRebuild = Task.CompletedTask;
+        }
+
+        _ = Search.RefreshAsync();
+    }
+
+    private sealed record ListsResult(
+        ObservableCollection<FileRowViewModel> LargestFiles,
+        ObservableCollection<ExtensionRowViewModel> Extensions);
+
+    /// <summary>
+    /// Largest files and extension stats: O(N) over the index (140 ms on 5M nodes, see docs/benchmarks/RESULTS.md).
+    /// Pure reads of an immutable index, so it may run on any thread.
+    /// </summary>
+    private static ListsResult ComputeLists(NodeIndex index, SizeKind kind)
+    {
+        var largest = new ObservableCollection<FileRowViewModel>(
             index.GetLargestFiles(MaxLargestFiles, kind).Select(id => ToFileRow(index, id, kind)));
 
         long rootTotal = index.GetTotalSize(NodeIndex.RootId, kind);
-        Extensions = new ObservableCollection<ExtensionRowViewModel>(
+        var extensions = new ObservableCollection<ExtensionRowViewModel>(
             ExtensionStats.Compute(index, kind).Select(stat => ToExtensionRow(stat, rootTotal)));
 
-        _ = Search.RefreshAsync();
+        return new ListsResult(largest, extensions);
+    }
+
+    // On the WPF UI thread the lists are computed on the thread pool, and the await resumes on the dispatcher.
+    // Without a dispatcher (unit tests, benchmark harness) there is no UI to keep responsive: ComputeLists runs inline.
+    private async Task RefreshListsInBackgroundAsync(NodeIndex index, SizeKind kind, int version)
+    {
+        ListsResult result = await Task.Run(() => ComputeLists(index, kind));
+        ApplyLists(result, version);
+    }
+
+    // A newer Rebuild (partial result, final index, size switch) supersedes this one: its rows are dropped.
+    private void ApplyLists(ListsResult result, int version)
+    {
+        if (version == _listsVersion)
+        {
+            LargestFiles = result.LargestFiles;
+            Extensions = result.Extensions;
+        }
     }
 
     private sealed record TreeState(string RootName, List<(int Id, string Name)> Expanded, (int Id, string Name)? Selected);
