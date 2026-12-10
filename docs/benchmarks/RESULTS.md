@@ -14,6 +14,38 @@ Each row is one measured scan series produced by the procedure in `docs/BENCHMAR
 | 2026-10-26 | 9c4ab12 | D2 user profile (2.31M nodes, 1.96M files, 228 GB) | Standard | warm | 141.0 s | 87.5 s | 16 404 | 655 | 501 | 1 warmup + 3 runs (116, 159, 88, 141 s): 1.8x spread. CPU time 80-108 s per run. AC power. 3-6 denied directories. Busy machine (see caveat below). `compare` after the fix in dbf025b: files -0.027 %, bytes -0.064 % (live tree, passes minutes apart). |
 | 2026-10-26 | dbf025b | D3 full volume C: (3.59M nodes, 2.95M files) | Standard | warm | 600.9 s | 587.4 s | 5 981 | 902 | 491 | 2 runs, no warmup (the compare pass just before warmed the cache). Not elevated: 225-230 denied directories. CPU time 282 s per run. First progress 2.2-2.9 s. `compare C:\`: files -1.48 %, 1 directory vanished; on stable subtrees (Program Files, ProgramData, Windows: 418 144 files, 113.7 GB, 198 denied directories) the result is equal to the byte. |
 
+## UI-thread computation on a 5M-node index (audit lot 6, B16/B17)
+
+2026-12-10, commit aeb4160, Release, SDK 11.0.100, runtime 10.0.15, workstation GC. Desktop AMD Ryzen 9 9900X (12 cores, 24 logical), 31 GB RAM, mains power, machine CPU 0-2 % before the run (no scan or build running). 1 warmup + 20 measured runs per line (instead of 5, so p95 means something), full GC before each run, warm (in memory, no I/O).
+
+Index: synthetic, in memory, seed 1, 5 000 000 nodes (750 000 directories, 15 % like D2/D3). Directories form a random recursive tree (each picks a uniformly random earlier directory as parent; the largest directory sits at depth 10). Files: 20 directories with 25 000 files each, then 30 % of the rest in 2 % of the directories, the remainder uniform. 200 extensions with a skewed frequency, sizes `exp(U*U*23)` bytes (up to ~10 GB, ~1 % empty), 0.1 % of directories flagged AccessDenied. Peak working set of the harness 1 211 MB. The harness is a throwaway console project outside the repo that references `DiskScope.App` and `DiskScope.Storage` unchanged and calls the product code directly: `StorageViewModel.LoadIndex` and the `SizeKind` setter (both run `Rebuild()`), `TreemapLayout.Build`, `TreemapLayout.HitTest`. Not measured: WPF binding, layout and rendering of the new collections and of the treemap items, which come on top of these numbers on the UI thread.
+
+| Operation (5M nodes) | Median (ms) | p95 (ms) | Min (ms) | Max (ms) |
+|---|---|---|---|---|
+| `Rebuild()` via `LoadIndex` (fresh view model) | 140.7 | 148.0 | 138.8 | 161.6 |
+| `Rebuild()` via `SizeKind` switch, root expanded | 139.4 | 153.6 | 121.6 | 155.2 |
+| `Rebuild()` via `SizeKind` switch, path to a 25 005-child directory expanded | 141.8 | 158.1 | 132.8 | 165.0 |
+| part: `ExtensionStats.Compute` | 140.1 | 142.2 | 139.3 | 143.7 |
+| part: `GetLargestFiles(1000)` | 8.7 | 10.0 | 5.2 | 12.3 |
+| part: top 1000 + `ToFileRow` | 7.0 | 10.8 | 6.3 | 13.2 |
+| part: root `NodeViewModel` + expand | 0.02 | 0.12 | 0.02 | 0.14 |
+| `TreemapLayout.Build` 1200x700, scan root (9 936 items) | 96.1 | 99.5 | 95.5 | 102.6 |
+| `TreemapLayout.Build` 1900x1000, scan root (22 921 items) | 106.2 | 141.7 | 105.2 | 151.7 |
+| `TreemapLayout.Build` 3800x2000, scan root (75 430 items) | 139.3 | 144.5 | 138.2 | 146.8 |
+| `TreemapLayout.Build` 1900x1000, rooted on the 25 005-child directory (1 903 items) | 4.5 | 4.6 | 4.5 | 5.0 |
+| `HitTest` 1200x700, 10 000 random points (total) | 38.0 | 43.9 | 36.0 | 44.7 |
+| `HitTest` 1900x1000, 10 000 random points (total) | 87.2 | 100.1 | 78.2 | 102.2 |
+| `HitTest` 3800x2000, 10 000 random points (total) | 252.6 | 275.4 | 248.3 | 275.9 |
+| `HitTest` 3800x2000, miss (full scan of 75 430 items), 1 000 calls (total) | 32.5 | 33.0 | 32.3 | 35.1 |
+
+Same harness at 1M nodes (5 runs): `Rebuild()` 31-33 ms (67 ms with the 25 002-child directory expanded), `ExtensionStats.Compute` 46 ms, `TreemapLayout.Build` 108-115 ms. Rebuild grows with the node count; the treemap cost barely does (it depends on the directories visited, whose children are sorted on every call, not on the total). Which part of `Build` dominates was not profiled.
+
+Go/no-go for lot 6 (thresholds: 100 ms for a UI response, 16 ms for one frame while resizing):
+
+- Rebuild off the UI thread (B17): **go**. `Rebuild()` blocks the UI thread 140 ms median, 148-158 ms p95, at every partial result and every logical/allocated switch. `ExtensionStats.Compute` alone measures 140 ms, nearly all of it; moving it (and `GetLargestFiles`) to a background task is enough.
+- Treemap relayout debounced and off the UI thread (B16): **go**. One `Build` costs 96-139 ms median at scan root, 6 to 9 frames, and it runs on every resize step and twice per index or root change (~200-280 ms).
+- HitTest cache (B16): **no-go**. Worst case 33 us per call (full scan of 75 430 items at 3800x2000), random points 4-25 us per call: far below one frame even at mouse-move rate.
+
 ## Monitoring cost (`monitor --seconds 60`, Release, no UI)
 
 | Date | Dataset | Collector mean / max (ms) | Process refresh median / max (ms) | Self CPU (% machine) | Peak WS (MB) | Alloc (MB/s) | Notes |
