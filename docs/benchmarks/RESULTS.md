@@ -46,6 +46,35 @@ Go/no-go for lot 6 (thresholds: 100 ms for a UI response, 16 ms for one frame wh
 - Treemap relayout debounced and off the UI thread (B16): **go**. One `Build` costs 96-139 ms median at scan root, 6 to 9 frames, and it runs on every resize step and twice per index or root change (~200-280 ms).
 - HitTest cache (B16): **no-go**. Worst case 33 us per call (full scan of 75 430 items at 3800x2000), random points 4-25 us per call: far below one frame even at mouse-move rate.
 
+## UI thread after lot 6 (5M-node index, background rebuild and treemap layout)
+
+2026-12-10, working tree on `dev/poiroux/audit-lot6-1012` (based on e1433b9, uncommitted at measurement time), Release, SDK 11.0.100, runtime 10.0.15, workstation GC. Same desktop as the section above (Ryzen 9 9900X, 24 logical CPUs, no battery, Windows "High performance" power plan), machine CPU idle 95-98 % before the run. 1 warmup + 20 measured runs per line, full GC before each run, warm. "Before" rows come from the same harness run against a `git worktree` of e1433b9 (lot 6 absent), right after the "after" run, not from the section above. Index: the 5M-node synthetic generator described above, rewritten from that description (seed 1 and seed 2 for the second index, alternated by the treemap runs); it is not the same index: the 1900x1000 layout holds 22 263 items (22 921 above) and the 3800x2000 layout 99 440 (75 430 above). Everything ran on an STA thread with a WPF `Dispatcher`, as in the tests. "Block" = time of the synchronous call on the UI thread (`vm.LoadIndex`, `vm.SizeKind = ...`, `control.Index = ...`). "Until published" = from the call until `PendingRebuild` / the control's `PendingLayout` completes (lists or layout ready). "Max dispatcher latency" = a thread-pool thread posts a no-op at `DispatcherPriority.Input` every 5 ms from before the call until completion; the table gives, per run, the longest wait between posting and execution, then the median/p95/min/max of that over the 20 runs. Not measured: WPF binding, layout and rendering of the new collections and of the treemap (the control was never in a window, so `OnRender` never ran), the resize debounce path, a `RootId` change, a partial-result sequence during a real scan, and anything on the laptop.
+
+| Operation (5M nodes) | Median (ms) | p95 (ms) | Min (ms) | Max (ms) |
+|---|---|---|---|---|
+| `LoadIndex` block, before | 146.1 | 173.1 | 142.9 | 183.9 |
+| `LoadIndex` block, after | 0.1 | 0.1 | 0.1 | 0.1 |
+| `LoadIndex` until lists published, after | 143.8 | 159.9 | 140.7 | 169.4 |
+| `LoadIndex` max dispatcher latency, before | 146.1 | 173.2 | 142.9 | 183.9 |
+| `LoadIndex` max dispatcher latency, after | 0.2 | 0.3 | 0.1 | 0.3 |
+| `SizeKind` switch block, before | 151.1 | 167.5 | 144.3 | 176.2 |
+| `SizeKind` switch block, after | 0.1 | 0.1 | 0.1 | 0.2 |
+| `SizeKind` switch until lists published, after | 146.1 | 167.6 | 140.1 | 168.0 |
+| `SizeKind` switch max dispatcher latency, before | 151.1 | 167.6 | 144.3 | 176.2 |
+| `SizeKind` switch max dispatcher latency, after | 0.2 | 0.3 | 0.1 | 0.6 |
+| Treemap 1900x1000, `Index` setter block, before | 90.0 | 104.0 | 86.4 | 106.9 |
+| Treemap 1900x1000, `Index` setter block, after | 0.0 | 0.0 | 0.0 | 0.0 |
+| Treemap 1900x1000, until layout published, after | 87.3 | 93.5 | 85.7 | 104.3 |
+| Treemap 1900x1000, max dispatcher latency, before | 92.7 | 106.4 | 88.5 | 113.2 |
+| Treemap 1900x1000, max dispatcher latency, after | 0.2 | 3.4 | 0.1 | 4.3 |
+| Treemap 3800x2000, `Index` setter block, before | 119.5 | 122.3 | 118.5 | 122.4 |
+| Treemap 3800x2000, `Index` setter block, after | 0.0 | 0.0 | 0.0 | 0.7 |
+| Treemap 3800x2000, until layout published, after | 122.7 | 130.0 | 119.7 | 136.6 |
+| Treemap 3800x2000, max dispatcher latency, before | 129.2 | 133.8 | 124.6 | 139.4 |
+| Treemap 3800x2000, max dispatcher latency, after | 4.3 | 11.0 | 0.2 | 15.5 |
+
+The UI thread is no longer blocked by the rebuild or by the layout: the synchronous calls dropped from 146-151 ms (lists) and 90-120 ms (treemap) to 0.1 ms or less, and the longest wait of an input-priority message during a rebuild is 0.2 ms median (0.6 ms worst run), against 146-151 ms before. The time until the lists or the layout are ready did not improve (144-146 ms for the lists, 87 and 123 ms for the treemap): the work moved to the thread pool, it did not get cheaper. On the treemap the worst dispatcher wait is 4.3 ms at 1900x1000 and 15.5 ms at 3800x2000 (median 4.3 ms, p95 11.0 ms), under the 16 ms frame threshold but not negligible; what takes the UI thread during the layout at that size (publishing the 99 440 items, GC, the harness itself) was not profiled. Peak working set of the harness: 1 934 MB (two 5M-node indexes held at once, before and after alike).
+
 ## Monitoring cost (`monitor --seconds 60`, Release, no UI)
 
 | Date | Dataset | Collector mean / max (ms) | Process refresh median / max (ms) | Self CPU (% machine) | Peak WS (MB) | Alloc (MB/s) | Notes |
