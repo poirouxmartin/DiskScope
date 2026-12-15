@@ -37,6 +37,8 @@ Read ROADMAP.md first. The Part 2 spec lives in docs/spec/ (DiskScope_Specificat
 - After green tests: `git push origin main` (never force), then reinstall.
 - Reinstall: `dotnet publish src/DiskScope.App/DiskScope.App.csproj -c Release -o <tmp dir>`, back up then robocopy into
   `%LOCALAPPDATA%\Programs\DiskScope`. Check `DiskScope.App.dll` ProductVersion ends with the pushed commit hash.
+- The resource widget is published Native AOT into the same tmp dir before the robocopy (command and prerequisites in
+  docs/WIDGET.md, "Build and install"). Stop a running `DiskScope.Widget.exe` first or the copy fails.
 - `global.json` pins SDK 10.0.401, which is not installed: run `dotnet` from `C:\tmp\sdk11-run` (SDK 11 override).
 
 ## Commits

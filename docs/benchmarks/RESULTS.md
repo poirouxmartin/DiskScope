@@ -84,4 +84,13 @@ The UI thread is no longer blocked by the rebuild or by the layout: the synchron
 
 WPF app, 2026-10-26, same laptop, 10 min sampled every 10 s while tabs were opened through UI Automation: working set 209 MB at 10 s, peak 345 MB at 7 min, 325 MB at 10 min; private bytes 137 to 241 MB; handles 678-702 and threads 41-49, both flat; always responding. No growth trend after minute 7; the rise follows the tabs being opened (process grid). A run without interaction is still needed before calling it leak-free.
 
+## Resource widget (`DiskScope.Widget.exe`, 2026-12-15)
+
+Work laptop, 20 logical CPUs, 32 GB, machine at 95-100 % CPU and 96 % RAM during the runs. Widget process alone, sampled every 5 s after warm-up. Full table and the variants tried (WPF, JIT, without GPU or disk counters) in docs/WIDGET.md.
+
+| Build | Run | Private (MB) | Working set (MB) | Threads | CPU (% machine) |
+|---|---|---|---|---|---|
+| Win32 + GDI, JIT | 120 s | 37 | 62 | 11 | 0.057 |
+| Win32 + GDI, Native AOT (shipped), graphs layout | 540 s | 26-36, no upward trend | 35-47 | 5 | 0.024 |
+
 Environment caveat for all rows above: dev laptop (Samsung PM9A1 NVMe, 20 logical CPUs), endpoint security software inspecting file opens, other heavy processes running. Run-to-run variance exceeded the A/B differences measured; FileIdBothDirectoryInfo vs FileFullDirectoryInfo could not be ranked. A quiet machine is required before any comparative claim.
