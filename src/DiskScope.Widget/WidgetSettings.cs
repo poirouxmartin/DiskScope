@@ -22,6 +22,9 @@ public sealed record WidgetState(int Left, int Top, WidgetLayout Layout);
 /// </summary>
 public static class WidgetSettings
 {
+    /// <summary>Layout used when nothing is saved yet. Graphs, chosen by Martin (card #931).</summary>
+    public const WidgetLayout DefaultLayout = WidgetLayout.Graphs;
+
     public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskScope", "widget.txt");
 
     public static WidgetState? Parse(string? text)

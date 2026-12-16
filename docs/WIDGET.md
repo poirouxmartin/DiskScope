@@ -23,7 +23,7 @@ Sampled once per second on one background thread. Colours: blue below 75 %, ambe
 Right-click > "Layout: strip" or "Layout: graphs". The choice and the position are saved in
 `%LOCALAPPDATA%\DiskScope\widget.txt`.
 
-| Strip (default), 256 x 32 px at 100 % | Graphs, 236 x 148 px at 100 % |
+| Strip, 256 x 32 px at 100 % | Graphs (default, chosen by Martin), 236 x 148 px at 100 % |
 |---|---|
 | ![strip](images/widget-strip.png) | ![graphs](images/widget-graphs.png) |
 | Four figures and bars on one line. Fits above the taskbar or at a screen edge. | Figure, detail (RAM used / total, disk read and write rates) and the last 60 seconds as a line graph. |

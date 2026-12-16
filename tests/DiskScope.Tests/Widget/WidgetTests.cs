@@ -139,6 +139,9 @@ public sealed class WidgetSettingsTests
     public void Parse_InvalidMeansDefaults(string? text) => Assert.Null(WidgetSettings.Parse(text));
 
     [Fact]
+    public void DefaultLayout_IsGraphs() => Assert.Equal(WidgetLayout.Graphs, WidgetSettings.DefaultLayout);
+
+    [Fact]
     public void LoadSave_UsesFileAndToleratesMissingFile()
     {
         string dir = Path.Combine(Path.GetTempPath(), "DiskScope.Tests", Guid.NewGuid().ToString("N"));

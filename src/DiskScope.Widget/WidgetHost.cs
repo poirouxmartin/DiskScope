@@ -45,7 +45,7 @@ internal sealed unsafe class WidgetHost
     {
         s_instance = this;
         WidgetState? saved = WidgetSettings.Load(_settingsPath);
-        _layout = saved?.Layout ?? WidgetLayout.Strip;
+        _layout = saved?.Layout ?? WidgetSettings.DefaultLayout;
 
         nint instance = GetModuleHandle(0);
         fixed (char* cls = "DiskScope.Widget")
