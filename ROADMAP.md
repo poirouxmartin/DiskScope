@@ -9,8 +9,9 @@ Status as of 2026-12-11.
 - Part 1 (storage) is complete except the items blocked by the environment (elevated console, quiet machine).
 - Part 2 (monitoring) is in progress: steps A to E and H done; F and G partly done, their remaining parts wait for decisions (see below).
 - Code audit of 2026-11-16: lots 1 (safety nets) and 2 (unknown is never shown as zero) are merged into `main`; details and remaining items in docs/audit-lots-1-2.md. Lots 3 (start-up inventory hardening, B8-B11) and 4 (deduplication: top-K, CPU delta, unavailable batches, one `NativeMethods` class per native project) are also on `main`; reports in docs/audit-lot-3.md and docs/audit-lots-1911.md. Lot 6 (UI performance) is on `main` since 2026-12-11: the storage lists and the treemap layout are computed off the UI thread, resize relayout is debounced, no HitTest cache (measurements in docs/benchmarks/RESULTS.md). Lots 5 and 7 remain: lot 5 waits for extra view-model tests and a manual tab pass, lot 7 for decision 4 below.
+- Resource widget (`src/DiskScope.Widget`, 2026-12-15, branch `dev/poiroux/resource-widget`): always-on-top CPU/RAM/GPU/disk strip or graphs, Win32 + GDI, Native AOT, 26-36 MB private and 0.024 % CPU measured; see docs/WIDGET.md. Layout choice and manual test pending with the owner.
 - Security hardening merged into `main`: formula-like text neutralized in CSV exports, NuGet audit and Dependabot, SECURITY.md and CONTRIBUTING.md.
-- Tests: 416, all passing (`dotnet test DiskScope.slnx`), after merging the work-laptop branch on 2026-11-26 (by-application process view, tile trends, collector CPU time, storage fixes, publishing checklist).
+- Tests: 455 on the widget branch (416 + 39 widget tests), all passing on 2026-12-16. Before that: 416, all passing (`dotnet test DiskScope.slnx`), after merging the work-laptop branch on 2026-11-26 (by-application process view, tile trends, collector CPU time, storage fixes, publishing checklist).
 - The app has not been re-checked by hand on every tab since audit lots 1 and 2.
 
 ### Decisions pending (owner)

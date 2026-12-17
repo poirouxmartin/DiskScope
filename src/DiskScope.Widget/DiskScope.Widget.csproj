@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>DiskScope.Widget</RootNamespace>
+    <Version>0.1.0</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationIcon>..\DiskScope.App\Assets\DiskScope.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Footprint (docs/WIDGET.md): plain Win32 + GDI window, no WPF. One sampling thread and a tiny heap do not
+         need the background GC thread. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DiskScope.Core\DiskScope.Core.csproj" />
+    <ProjectReference Include="..\DiskScope.Monitoring\DiskScope.Monitoring.csproj" />
+    <ProjectReference Include="..\DiskScope.Monitoring.CpuRam\DiskScope.Monitoring.CpuRam.csproj" />
+    <ProjectReference Include="..\DiskScope.Monitoring.Gpu\DiskScope.Monitoring.Gpu.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DiskScope.Tests" />
+  </ItemGroup>
+
+</Project>
