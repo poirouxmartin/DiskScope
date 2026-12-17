@@ -92,5 +92,6 @@ Work laptop, 20 logical CPUs, 32 GB, machine at 95-100 % CPU and 96 % RAM during
 |---|---|---|---|---|---|
 | Win32 + GDI, JIT | 120 s | 37 | 62 | 11 | 0.057 |
 | Win32 + GDI, Native AOT (shipped), graphs layout | 540 s | 26-36, no upward trend | 35-47 | 5 | 0.024 |
+| Same build, re-measured 2026-12-17, visible window launched through Explorer, machine at 34-39 % CPU and 74 % RAM | 300 s | 28-32 | 41-46 | 6 | 0.007 |
 
 Environment caveat for all rows above: dev laptop (Samsung PM9A1 NVMe, 20 logical CPUs), endpoint security software inspecting file opens, other heavy processes running. Run-to-run variance exceeded the A/B differences measured; FileIdBothDirectoryInfo vs FileFullDirectoryInfo could not be ranked. A quiet machine is required before any comparative claim.

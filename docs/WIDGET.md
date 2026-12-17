@@ -89,4 +89,6 @@ dotnet publish src/DiskScope.Widget/DiskScope.Widget.csproj -c Release -r win-x6
 - On machines with more than 64 logical processors, CPU covers the calling thread's processor group only
   (`CpuCollector` limit).
 - GPU is unavailable (grey) without WDDM 2.0 counters, for example in some virtual machines.
+- Launched from a process that starts its children hidden (observed 2026-12-17 from a headless agent shell), the
+  window is created but stays invisible. Launch it from Explorer, a shortcut or the Run key, which show it normally.
 - The no-focus behaviour and the menu were checked by code and on screen captures, not by an automated click test.
